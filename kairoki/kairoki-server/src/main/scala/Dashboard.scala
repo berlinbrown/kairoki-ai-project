@@ -19,21 +19,24 @@ object Dashboard:
     img{width:100%;display:block;border-radius:14px;background:#112826}
     button{font:inherit;font-size:14px;background:#1d3633;color:inherit;border:1px solid #35514e;
     padding:9px 14px;border-radius:8px;cursor:pointer}button:hover,button:focus,.go{color:#092321;background:#7be6c1}
-    section{margin:14px 0}small{width:108px;color:#afc4bf}iframe{border:none;width:100%;height:34px;background:#deeae6;border-radius:8px}
-    </style><header><strong>Kairoki</strong><span> / FIELD STATION &nbsp; 01</span><a href="/v1/export.csv">Export CSV ↓</a></header>
-    <img src="/live" width="1200" style="height:auto" alt="Live ecosystem, RGB sensor, body state and experiment metrics">
+    section{margin:3px 0}small{width:108px;color:#afc4bf}iframe{border:none;width:100%;height:34px;background:#deeae6;border-radius:8px}
+    form{margin-bottom:12px}header{margin:8px 0}body{margin:12px auto}
+    </style><header><strong>Kairoki</strong><span> / FIELD STATION &nbsp; 01</span>
+    <a href="/mind" target="_blank" rel="noopener">Internal rehearsal ↗</a>
+    <a href="/cortex" target="_blank" rel="noopener">Inspect axons ↗</a><a href="/v1/export.csv">Export CSV ↓</a></header>
     <form method="post" target="receipt"><section><small>SIMULATION</small>
     <button class="go" formaction="/controls/start">▶ Run</button>${button("pause","Pause")}${button("step","Step +1")}
     ${List(1,2,4,8).map(n=>button(s"speed/$n",s"$n×")).mkString}
     ${button("checkpoint","Save")}${button("restore","Restore")}${button("reset","New run")}</section>
-    <section><small>CONTROLLER</small>${button("random","Random")}
+    <section><small>CONTROLLER</small>${button("random","Random")}${button("curiosity","Curiosity")}${button("plan","Plan")}${button("scan","Scan")}
     ${Motor.values.map(m => button(s"manual/$m",m.toString)).mkString}</section></form>
-    <iframe name="receipt" title="Command feedback" srcdoc="Select a motor to hold it in manual mode. Run or step to apply. Learned control is unavailable."></iframe></html>"""
+    <img src="/live" width="1200" style="height:auto" alt="Live ecosystem, RGB sensor, body and cortical activity">
+    <iframe name="receipt" title="Command feedback" srcdoc="Plan rehearses learned outcomes. Scan repeats a head sweep. Choose Run or Step to begin."></iframe></html>"""
 
   def png(v: View): Array[Byte] =
     val r = v.run
     val m = r.memory
-    val canvas = new BufferedImage(1200,650,BufferedImage.TYPE_INT_RGB)
+    val canvas = new BufferedImage(1200,852,BufferedImage.TYPE_INT_RGB)
     val g = canvas.createGraphics()
     g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING,RenderingHints.VALUE_TEXT_ANTIALIAS_ON)
     def fill(x: Int,y: Int,w: Int,h: Int,color: Int): Unit =
@@ -67,7 +70,7 @@ object Dashboard:
       fill(930,y-10,(value*1.74).toInt,8,if Set(1,4,5)(i) then 0xf6ba70 else mint)
       label(1118,y,f"$value%.1f")
     label(828,625,s"Seed  ${r.seed}     /     ${r.hz} Hz",15,dim)
-    val mode = if v.manual.isDefined then "Manual" else "Random"
+    val mode = v.mode.capitalize
     label(24,486,s"03    BRAIN    /    ${m.id.take(8)}",14,mint)
     label(24,524,s"$mode  ·  ${v.manual.getOrElse(m.held)}",23)
     label(24,557,s"${m.age} experiences",16)
@@ -80,6 +83,43 @@ object Dashboard:
     label(584,486,s"05    INTAKE    /    ${r.consumed}",14,mint)
     if r.meals.isEmpty then label(584,520,"No intake yet",15,dim)
     for ((t,k),i) <- r.meals.reverse.take(5).zipWithIndex do label(584,519+i*25,s"#$t    $k")
+    val c = m.cortex
+    val scores = c.scores
+    val gold = 0xffc174
+    val violet = 0xbfadff
+    fill(0,644,1200,208,0x0e201f)
+    label(24,676,"06    CORTICAL WALL",14,mint)
+    label(227,676,"●  Active",14,gold)
+    label(321,676,"●  Predicted hit",14,mint)
+    label(464,676,"●  Miss",14,violet)
+    val trace = c.traces.lastOption.fold("No sample") { t =>
+      if c.votes.count(_==t.id)>=2 then s"Consensus   #${t.id}" else s"New view   #${t.id}"
+    }
+    label(603,676,trace,15)
+    for col <- 0 until Retina.columns do
+      val x = 24+col*262
+      val title = Vector("LEFT","CENTER","RIGHT")(col)
+      val vote = c.votes.lift(col).filter(_>0).fold("—")(id => s"#$id")
+      label(x,712,title,13,dim)
+      label(x+134,712,s"Vote   $vote",13,dim)
+      for row <- 0 until Retina.tiles; bit <- 0 until Retina.cells do
+        val cell = (col*Retina.tiles+row)*Retina.cells+bit
+        val color = (c.active.contains(cell),c.forecast.contains(cell)) match
+          case (true,true) => mint
+          case (true,false) => gold
+          case (false,true) => violet
+          case _ => 0x294440
+        fill(x+bit*7,730+row*14,5,10,color)
+    label(24,822,s"${c.frames} frames     /     ${c.traces.size} stored views     /     ${c.synapseCount} synapses",16)
+    label(828,676,"07    NEXT-FRAME PREDICTION",14,mint)
+    def percent(rate: Double, samples: Long) = if samples==0 then "—" else f"${rate*100}%.1f%%"
+    val rows = Vector("Coverage" -> percent(scores.coverage,scores.targets),
+      "Accuracy" -> percent(scores.accuracy,scores.predicted),
+      "Repeat last feature" -> percent(scores.persistence,scores.predicted))
+    for ((title,value),i) <- rows.zipWithIndex do
+      label(828,714+34*i,title,16,dim)
+      label(1082,714+34*i,value,17)
+    label(828,822,s"${scores.hits} hits  /  ${scores.predicted} predictions",15)
     g.dispose()
     val output = new ByteArrayOutputStream()
     ImageIO.write(canvas,"png",output)

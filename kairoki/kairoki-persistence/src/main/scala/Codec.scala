@@ -2,12 +2,12 @@ package kairoki
 
 import java.io.*
 
-/** Version 1 stores generated geometry by seed, plus mutable items and the latest RGB sample. */
+/** v2 appends neural state, v3 adds learned transitions. Events stay v1. */
 object Codec:
-  private def encode(write: DataOutputStream => Unit): Array[Byte] =
+  private def encode(version: Int)(write: DataOutputStream => Unit): Array[Byte] =
     val buffer = new ByteArrayOutputStream()
     val out = new DataOutputStream(buffer)
-    out.writeInt(1)
+    out.writeInt(version)
     write(out)
     out.flush()
     buffer.toByteArray
@@ -25,9 +25,9 @@ object Codec:
     o.writeBoolean(e.decision.manual)
     percept(e.after)
 
-  def event(e: Experience) = encode(writeExperience(_,e))
+  def event(e: Experience) = encode(1)(writeExperience(_,e))
 
-  def save(sim: Simulation) = encode { o =>
+  def save(sim: Simulation) = encode(3) { o =>
     val r = sim.state
     val m = r.memory
     o.writeLong(r.seed)
@@ -64,11 +64,26 @@ object Codec:
       o.writeUTF(k.toString)
     }
     o.write(sim.eye)
+    o.writeBoolean(m.curiosity)
+    CorticalCodec.write(o,m.cortex)
+    o.writeUTF(m.control.toString)
+    o.writeLong(m.model.tested)
+    o.writeDouble(m.model.error)
+    o.writeDouble(m.model.noChangeError)
+    o.writeInt(m.model.edges.size)
+    m.model.edges.foreach { edge =>
+      o.writeInt(edge.from.code)
+      o.writeByte(edge.motor.ordinal)
+      o.writeInt(edge.to.code)
+      o.writeLong(edge.count)
+      o.writeDouble(edge.relief)
+    }
   }
 
   def load(bytes: Array[Byte]): Simulation =
     val in = new DataInputStream(new ByteArrayInputStream(bytes))
-    require(in.readInt() == 1, "Unsupported checkpoint")
+    val version = in.readInt()
+    require(version >= 1 && version <= 3, "Unsupported checkpoint")
     def d = in.readDouble()
     def n = in.readInt()
     def l = in.readLong()
@@ -93,4 +108,19 @@ object Codec:
       items = items.updated(id,items(id).copy(ready=l))
     val run = Run(seed,hz,memory,body,Scene(pose,items),distance,Vector.fill(n)(n).toSet,
       l,Vector.fill(n)((l,Kind.valueOf(in.readUTF()))))
-    new Simulation(run,Some(Vision(in.readNBytes(12288))))
+    val eye = Vision(in.readNBytes(12288))
+    val neural = if version == 1 then memory else
+      memory.copy(control=if in.readBoolean() then Control.Curiosity else Control.Random,
+        cortex=CorticalCodec.read(in))
+    val restored = if version < 3 then neural else
+      val control = Control.valueOf(in.readUTF())
+      val tested = l
+      val error = d
+      val baseline = d
+      val size = n
+      require(size>=0 && size<=Rehearsal.limit)
+      val edges = Vector.fill(size) {
+        Transition(Context(n),Motor.fromOrdinal(in.readUnsignedByte()),Context(n),l,d)
+      }
+      neural.copy(control=control,model=Rehearsal(edges,tested,error,baseline))
+    new Simulation(run.copy(memory=restored),Some(eye))

@@ -22,6 +22,13 @@ class Simulation(initial: Run, restored: Option[Vision] = None):
   def eye = frame.rgb.clone()
   def state = current
 
+  def setCuriosity(enabled: Boolean): Unit =
+    setControl(if enabled then Control.Curiosity else Control.Random)
+
+  def setControl(control: Control): Unit =
+    brain.setControl(control)
+    current = current.copy(memory=brain.snapshot)
+
   def step(manual: Option[Motor] = None, sensor: Option[Vision] = None): Experience =
     val r = current
     require(r.body.alive)

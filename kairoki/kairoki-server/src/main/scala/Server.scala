@@ -20,7 +20,7 @@ object Server:
       val view = lab.view
       cached match
         case Some((previous,bytes)) if (previous.run eq view.run) &&
-            previous.running == view.running && previous.manual == view.manual &&
+            previous.running == view.running && previous.manual == view.manual && previous.mode == view.mode &&
             previous.speed == view.speed => bytes
         case _ =>
           val bytes = Dashboard.png(view)
@@ -30,6 +30,15 @@ object Server:
     def json(ctx: Context,v: View,op: String): Unit =
       ctx.contentType("application/json").result(v.json(op))
     app.get("/",ctx => ctx.html(Dashboard.page))
+    app.get("/cortex",ctx => ctx.html(Circuit.page(lab.view)))
+    def mind(ctx: Context): Mind =
+      val depth = Option(ctx.queryParam("depth")).fold(Rehearsal.horizon) { raw =>
+        raw.toIntOption.filter(n => n>=1 && n<=Rehearsal.maxHorizon)
+          .getOrElse(throw new io.javalin.http.BadRequestResponse("Depth must be 1 through 8"))
+      }
+      Mind(lab.view.run.memory,depth)
+    app.get("/mind",ctx => ctx.html(mind(ctx).page))
+    app.get("/v1/mind",ctx => ctx.contentType("application/json").result(mind(ctx).json))
     app.get("/v1/export.csv",ctx =>
       val v = lab.view
       ctx.contentType("text/csv").result(Report.csv(v.run,v.ms)))
@@ -85,4 +94,4 @@ object Server:
     app.start("127.0.0.1",port)
 
   def main(args: Array[String]): Unit =
-    start(Path.of("data"),args.headOption.fold(7070)(_.toInt),args.lift(1).fold(20)(_.toInt))
+    start(Path.of(args.lift(2).getOrElse("data")),args.headOption.fold(7070)(_.toInt),args.lift(1).fold(20)(_.toInt))

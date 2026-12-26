@@ -17,8 +17,16 @@ case class Observation(tick: Long, internal: Vitals, touch: Touch, motion: Motio
 case class Percept(tick: Long, internal: Vitals, touch: Touch, motion: Motion, brightness: Option[Int])
 case class Decision(sequence: Long, before: Percept, action: Motor, manual: Boolean)
 case class Experience(decision: Decision, after: Percept)
+enum Control:
+  case Random, Curiosity, Plan
+
 case class Memory(id: String, age: Long, processed: Long, rng: Long, held: Motor,
-    remaining: Int, recent: Vector[Experience] = Vector.empty)
+    remaining: Int, recent: Vector[Experience] = Vector.empty, cortex: Cortex = Cortex(),
+    control: Control = Control.Random, model: Rehearsal = Rehearsal()):
+  def curiosity = control == Control.Curiosity
+  def context = recent.lastOption.map(e => Context.sense(cortex,e.after))
+  def rehearse(depth: Int = Rehearsal.horizon): Vector[Alternative] =
+    context.toVector.flatMap(model.simulate(_,depth))
 
 trait Controller:
   def decide(input: Observation, manual: Option[Motor]): Decision
@@ -52,6 +60,13 @@ class Brain(initial: Memory, policy: Policy = Explore, capacity: Int = 32,
     require(pending.isEmpty)
     state
 
+  def setCuriosity(enabled: Boolean): Unit =
+    setControl(if enabled then Control.Curiosity else Control.Random)
+
+  def setControl(control: Control): Unit =
+    require(pending.isEmpty)
+    state = state.copy(control=control,remaining=0)
+
   protected def process(o: Observation): Percept =
     val light = o.vision.map(v => v.rgb.iterator.map(_ & 255).sum / v.rgb.length)
     Percept(o.tick, o.internal, o.touch, o.motion, light)
@@ -59,7 +74,13 @@ class Brain(initial: Memory, policy: Policy = Explore, capacity: Int = 32,
   def decide(input: Observation, manual: Option[Motor]) =
     require(input.tick == state.age && pending.isEmpty)
     val observation = process(input)
-    val (motor, rng, remaining) = manual.fold(policy.select(state, observation))(a => (a, state.rng, 0))
+    if state.cortex.frames == 0 then
+      input.vision.foreach(v => state = state.copy(cortex=state.cortex.observe(v)))
+    val controller = state.control match
+      case Control.Random => policy
+      case Control.Curiosity => Curiosity
+      case Control.Plan => Planner
+    val (motor, rng, remaining) = manual.fold(controller.select(state, observation))(a => (a, state.rng, 0))
     state = state.copy(rng = rng, held = motor, remaining = remaining)
     val d = Decision(input.tick + 1, observation, motor, manual.isDefined)
     pending.enqueue(d)
@@ -68,9 +89,13 @@ class Brain(initial: Memory, policy: Policy = Explore, capacity: Int = 32,
   def complete(outcome: Observation) =
     require(pending.headOption.exists(_.sequence == outcome.tick))
     val e = Experience(pending.dequeue(), process(outcome))
+    val next = state.cortex.advance(e.decision.action,outcome.motion,outcome.vision)
+    val from = Context.sense(state.cortex,e.decision.before)
+    val to = Context.sense(next,e.after)
     state = state.copy(age = outcome.tick,
       processed = state.processed + 3 + outcome.vision.size + outcome.extra.size,
-      recent = cognition.learn(state,e,capacity))
+      recent = cognition.learn(state,e,capacity),
+      cortex = next, model = state.model.observe(from,to,e))
     e
 
 /** Descriptive estimates only. Exploration never consults these measurements. */

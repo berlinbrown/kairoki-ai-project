@@ -106,9 +106,15 @@ class FoundationSuite extends munit.FunSuite:
       assert(!post("pause").contains("\"tick\":2,"))
       assert(post("restore").contains("\"tick\":1,"))
       assert(post("pause").contains("\"seed\":123"))
+      assert(post("scan").contains("\"mode\":\"scan\""))
+      assert(post("curiosity").contains("\"mode\":\"curiosity\""))
+      val inspector = HttpRequest.newBuilder(URI.create("http://"+host+"/cortex")).build()
+      assert(client.send(inspector,HttpResponse.BodyHandlers.ofString()).body().contains("Axon inspector"))
     finally app.stop()
     val again = new Lab(dir)
-    try assertEquals(again.view.run.tick,1L)
+    try
+      assertEquals(again.view.run.tick,1L)
+      assertEquals(again.view.mode,"curiosity")
     finally again.close()
   }
 

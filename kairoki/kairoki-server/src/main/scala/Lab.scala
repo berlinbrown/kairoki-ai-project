@@ -5,17 +5,27 @@ import java.util.concurrent.{Executors,TimeUnit}
 import scala.util.control.NonFatal
 import io.javalin.http.{BadRequestResponse,ConflictResponse}
 
-case class View(run: Run, eye: Array[Byte], running: Boolean, speed: Int, manual: Option[Motor], ms: Double):
+case class View(run: Run, eye: Array[Byte], running: Boolean, speed: Int, manual: Option[Motor], ms: Double,
+    scanning: Boolean = false):
+  def mode = if scanning then "scan" else if manual.isDefined then "manual"
+    else run.memory.control.toString.toLowerCase(java.util.Locale.ROOT)
+  def neural: String =
+    val c = run.memory.cortex
+    val trace = c.traces.lastOption.fold(0L)(_.id)
+    val active = c.active.mkString("[",",","]")
+    val forecast = c.forecast.mkString("[",",","]")
+    val votes = c.votes.mkString("[",",","]")
+    s"""{"trace":$trace,"active":$active,"forecast":$forecast,"votes":$votes}"""
+
   def json(event: String): String =
     val fields = Report.values(run,ms).map((k,v) => s""""$k":$v""").mkString(",")
-    val mode = if manual.isDefined then "manual" else "random"
     val m = run.memory
     val brightness = m.recent.lastOption.flatMap(_.after.brightness).getOrElse(-1)
     val activity = Baseline.activity(m)
     val focus = activity.fold("none")(_.focus)
     val drive = activity.fold(0.0)(_.drive)
     val prediction = activity.flatMap(_.predictedEnergyChange).fold("null")(_.toString)
-    s"""{"v":1,"event":"$event","id":"${m.id}","running":$running,"speed":$speed,"mode":"$mode","motor":"${m.held}","brightness":$brightness,"alive":${run.body.alive},"focus":"$focus","drive":$drive,"predictedEnergyChange":$prediction,$fields}"""
+    s"""{"v":1,"event":"$event","id":"${m.id}","running":$running,"speed":$speed,"mode":"$mode","motor":"${m.held}","brightness":$brightness,"alive":${run.body.alive},"focus":"$focus","drive":$drive,"predictedEnergyChange":$prediction,"cortex":$neural,$fields}"""
 
 class Lab(root: Path, hz: Int = 20) extends AutoCloseable:
   Files.createDirectories(root)
@@ -48,13 +58,14 @@ class Lab(root: Path, hz: Int = 20) extends AutoCloseable:
 
   private var playing = false
   private var manual = Option.empty[Motor]
+  private var scanning = false
   private var speed = 1
   private var ms = 0.0
   private val clock = Executors.newSingleThreadScheduledExecutor()
   private var task = Option.empty[java.util.concurrent.ScheduledFuture[?]]
   private var input = Option.empty[Vision]
   private var generation = 0L
-  def view = synchronized(View(sim.state,sim.eye,playing,speed,manual,ms))
+  def view = synchronized(View(sim.state,sim.eye,playing,speed,manual,ms,scanning))
   def sensory(tick: Long, frame: Vision): Boolean = synchronized {
     val accepted = !playing && input.isEmpty && tick == sim.state.tick+1 && tick % (sim.state.hz/10) == 0
     if accepted then input = Some(frame)
@@ -69,7 +80,7 @@ class Lab(root: Path, hz: Int = 20) extends AutoCloseable:
   private def advance(): Unit =
     if !sim.state.body.alive then throw new ConflictResponse("Organism has died")
     val start = System.nanoTime()
-    val event = sim.step(manual,input)
+    val event = sim.step(if scanning then Some(Batch.scanMotor(sim.state.tick)) else manual,input)
     input = None
     try archive.save(sim,event=Some(event))
     catch
@@ -105,15 +116,29 @@ class Lab(root: Path, hz: Int = 20) extends AutoCloseable:
       case "speed" =>
         speed = arg.toIntOption.filter(Set(1,2,4,8)).getOrElse(throw new BadRequestResponse("Invalid speed"))
         if playing then play()
-      case "random" => manual = None
+      case "random" | "curiosity" | "plan" =>
+        val previous = sim.state
+        sim.setControl(Control.values.find(_.toString.equalsIgnoreCase(op)).get)
+        try archive.save(sim)
+        catch
+          case NonFatal(e) =>
+            sim = new Simulation(previous,Some(Vision(sim.eye)))
+            throw e
+        manual = None
+        scanning = false
+      case "scan" =>
+        scanning = true
+        manual = None
       case "manual" =>
         manual = Some(Motor.values.find(_.toString==arg).getOrElse(throw new BadRequestResponse("Unknown action")))
+        scanning = false
       case "checkpoint" => archive.save(sim,"checkpoint")
       case "restore" =>
         val saved = archive.read("checkpoint").getOrElse(throw new ConflictResponse("No checkpoint"))
         stop()
         archive.save(saved)
         sim = saved
+        scanning = false
         manual = None
         input = None
         ms = 0
@@ -127,6 +152,7 @@ class Lab(root: Path, hz: Int = 20) extends AutoCloseable:
         archive.close()
         archive = db
         sim = next
+        scanning = false
         point()
         manual = None
         input = None

@@ -7,6 +7,8 @@ import scala.util.Using
 class Archive(root: Path, id: String) extends AutoCloseable:
   require(java.util.UUID.fromString(id).toString == id)
   private val directory = Files.createDirectories(root.resolve(id))
+  // sbt can reload this module after DriverManager's one-time service discovery.
+  Class.forName("org.sqlite.JDBC")
   private val db = DriverManager.getConnection("jdbc:sqlite:" + directory.resolve("brain.sqlite"))
   Using.resource(db.createStatement()) { s =>
     s.execute("PRAGMA journal_mode=WAL")
