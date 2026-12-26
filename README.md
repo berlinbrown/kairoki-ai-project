@@ -4,4 +4,4 @@
 
 ## Media
 
-(./media/snap1.png)
+![Screenshot](./media/snap1.png)
