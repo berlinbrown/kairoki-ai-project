@@ -17,6 +17,14 @@ Open [the field station](http://127.0.0.1:7070/) in Chrome. Press **Run** for au
 
 **Save** replaces the active organism's named checkpoint. **Restore** returns to that checkpoint paused with the saved autonomous policy. **New run** creates another identity with the same seed. Stop with Ctrl+C. Restarting automatically loads the latest committed tick paused. Local SQLite databases live in `data/<uuid>/`. Keep the whole data directory together when backing up a stopped server.
 
+## Run the standalone neural console
+
+For continuous training, run `sbt 'consoleLab/run --live'`. Press **Ctrl+C** to stop.
+
+From the same directory, run `sbt consoleLab/run` in an interactive terminal. Type `train ABCDEF 20`, then `predict C`. Use `experiment` to compare learning with a frozen control and `quit` to exit. No server is needed.
+
+For a guided example run `sbt 'consoleLab/run --script examples/neural-lab/sequence.lab'`. The [neural lab guide](examples/neural-lab/README.md) covers cell inspection, checkpoints, CSV output and the limits of the experiment.
+
 ## Watch the cortex learn
 
 1. Choose **Scan** and **Run** at the default 20 Hz. The head sweeps repeatedly. Wait about 15 simulated seconds.
@@ -35,6 +43,12 @@ For a camera-free experiment run `sbt 'experiments/run internal.csv --internal'`
 The current reader accepts v1 and v2 snapshots. Older saves start with an empty rehearsal model. Back up the data directory before upgrading because earlier builds cannot read v3 snapshots.
 
 For port 8080 and 40 ticks per second use `sbt 'server/run 8080 40'`. The rate applies to new runs. Restored runs retain their own rate. Supported rates are multiples of 10 from 10 to 200. One server owns each data directory. The API is unauthenticated and intended for trusted local use.
+
+## Server logs
+
+The server prints timestamped events to the terminal. Look for `event=command` for control changes and checkpoints, `event=intake` for consumption and `event=summary` every ten simulated seconds. Summaries include the brain ID, seed, tick, controller, action, energy, health, distance, last step duration, synapse count and learned transition count.
+
+Use `KAIROKI_LOG_LEVEL=debug sbt server/run` for individual ticks including manual steps and collisions. Use `KAIROKI_LOG_LEVEL=warn sbt server/run` for quieter application logs. To keep a copy of the terminal output, run `sbt server/run 2>&1 | tee -a kairoki.log`.
 
 ## Work with the platform
 

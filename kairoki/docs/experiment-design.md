@@ -1,5 +1,7 @@
 # Experiment design
 
+For standalone spiking neural trials see [Experiment 001](../examples/neural-lab/README.md). Those trials use synthetic cue ensembles and a learning-disabled control. The following protocols exercise the organism and cognitive core.
+
 Use the same seeds, tick budget, rate and software revision for each controller. The default 20 Hz trials start with an empty history, the same initial body and a berry within reach. This placement supports manual diagnostics and biases early intake. A day lasts 180 seconds.
 
 Run the following from the build directory.

@@ -1,6 +1,6 @@
 # Architecture
 
-The monolith has seven sbt projects. Each row lists direct project dependencies.
+Each row lists one application or library and its direct sbt project dependencies.
 
 | Project | Depends on | Owns |
 |---|---|---|
@@ -9,10 +9,14 @@ The monolith has seven sbt projects. Each row lists direct project dependencies.
 | body | core | Metabolism, gut contents and physiological transitions |
 | runtime | core, body, world | Ordered integration and conversion from an ingested item to a meal |
 | persistence | runtime | Versioned binary codecs and SQLite transactions |
-| experiments | runtime | Aggregate metrics, CSV and headless trials |
+| neural | none | Standalone spiking population, plasticity and KNL1 checkpoints |
+| experiments | runtime, neural | Aggregate metrics, CSV, headless trials and Experiment 001 |
+| consoleLab | experiments | Terminal session and scripted examples in kairoki-console |
 | server | persistence, experiments | Clock, Javalin HTTP and WebSockets, Java2D display and integration tests |
 
 ## Ownership
+
+The neural console owns a separate population and integer millisecond clock. The console and batch entry points share SequenceLab. Each controlled trial creates its own population. The lab never opens the active organism archive, and it can run alongside the server. See the [example](examples/neural-lab/README.md).
 
 A file lock guards the data directory. Lab serializes commands and ticks, and uses a single scheduled executor. Replacing a scheduled job invalidates its generation. No client advances continuous time. Simulated time is the integer tick divided by the run rate. A slow host can fall behind at high speed.
 

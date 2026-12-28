@@ -1,0 +1,15 @@
+seed,learning,phase,ms,sequence,hits,partialHits,targets,excitatorySpikes,inhibitorySpikes,strengthened
+42,true,before,0,ABCDEF,0,0,6,0,0,0
+42,true,one-pass,120,ABCDEF,5,3,6,384,163,359
+42,true,trained,24000,ABCDEF,6,6,6,79101,31577,446
+42,true,retention,30000,ABCDEF,6,6,6,79101,31577,446
+42,true,new-order,30000,ACEBFD,0,0,6,79101,31577,446
+42,true,adapted,60000,ACEBFD,6,6,6,178006,70099,497
+42,true,old-order,60000,ABCDEF,0,0,6,178006,70099,497
+42,false,before,0,ABCDEF,0,0,6,0,0,0
+42,false,one-pass,120,ABCDEF,0,0,6,384,163,0
+42,false,trained,24000,ABCDEF,0,0,6,76800,30809,0
+42,false,retention,30000,ABCDEF,0,0,6,76800,30809,0
+42,false,new-order,30000,ACEBFD,1,1,6,76800,30809,0
+42,false,adapted,60000,ACEBFD,1,1,6,172800,68304,0
+42,false,old-order,60000,ABCDEF,0,0,6,172800,68304,0

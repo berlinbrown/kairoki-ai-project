@@ -1,0 +1,15 @@
+# Each character is a sensory pulse. The last letter leads back to the first.
+reset 42
+predict C
+train ABCDEF 20
+predict C
+predict C 32
+activity
+neuron 184
+synapses 184
+# Test retention and re-learning.
+step 6000
+predict C
+train ACEBFD 30
+predict C
+metrics

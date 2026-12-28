@@ -8,6 +8,10 @@ object Batch:
     if tick % 24 < 12 then Motor.LookRight else Motor.LookLeft
 
   def main(args: Array[String]): Unit =
+    if args.take(2).sameElements(Array("--lab","sequence-learning")) then
+      require(args.length<=4,"Expected --lab sequence-learning [output.csv [seed]]")
+      SequenceLab.run(args.lift(3).fold(42L)(_.toLong),args.lift(2).map(p => Path.of(p)))
+      return
     if args.length==2 && args(1)=="--internal" then
       Files.writeString(Path.of(args(0)),InternalTrial.csv,StandardOpenOption.CREATE_NEW)
       return

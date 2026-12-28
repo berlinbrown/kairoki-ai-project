@@ -28,6 +28,7 @@ case class View(run: Run, eye: Array[Byte], running: Boolean, speed: Int, manual
     s"""{"v":1,"event":"$event","id":"${m.id}","running":$running,"speed":$speed,"mode":"$mode","motor":"${m.held}","brightness":$brightness,"alive":${run.body.alive},"focus":"$focus","drive":$drive,"predictedEnergyChange":$prediction,"cortex":$neural,$fields}"""
 
 class Lab(root: Path, hz: Int = 20) extends AutoCloseable:
+  private val log = org.slf4j.LoggerFactory.getLogger(classOf[Lab])
   Files.createDirectories(root)
   private val pointer = root.resolve("active")
   private var sim = new Simulation(Run.fresh(42,hz))
@@ -35,7 +36,9 @@ class Lab(root: Path, hz: Int = 20) extends AutoCloseable:
     java.nio.file.StandardOpenOption.CREATE,java.nio.file.StandardOpenOption.WRITE)
   private var archive =
     try
-      if owner.tryLock() == null then throw new IllegalStateException("Data directory already in use")
+      if owner.tryLock() == null then
+        log.error(s"event=clock_locked directory=$root Check for an already running Kairoki server.")
+        throw new IllegalStateException("Data directory already in use")
       val db = new Archive(root, if Files.exists(pointer) then Files.readString(pointer) else sim.state.memory.id)
       try
         if Files.exists(pointer) then sim = db.read("latest").get
@@ -65,6 +68,12 @@ class Lab(root: Path, hz: Int = 20) extends AutoCloseable:
   private var task = Option.empty[java.util.concurrent.ScheduledFuture[?]]
   private var input = Option.empty[Vision]
   private var generation = 0L
+  private def identityFields =
+    val r = sim.state
+    s"brain=${r.memory.id} tick=${r.tick} seed=${r.seed}"
+
+  log.info(s"event=ready $identityFields hz=${sim.state.hz} paused=true")
+
   def view = synchronized(View(sim.state,sim.eye,playing,speed,manual,ms,scanning))
   def sensory(tick: Long, frame: Vision): Boolean = synchronized {
     val accepted = !playing && input.isEmpty && tick == sim.state.tick+1 && tick % (sim.state.hz/10) == 0
@@ -80,6 +89,7 @@ class Lab(root: Path, hz: Int = 20) extends AutoCloseable:
   private def advance(): Unit =
     if !sim.state.body.alive then throw new ConflictResponse("Organism has died")
     val start = System.nanoTime()
+    val previousIntake = sim.state.consumed
     val event = sim.step(if scanning then Some(Batch.scanMotor(sim.state.tick)) else manual,input)
     input = None
     try archive.save(sim,event=Some(event))
@@ -89,7 +99,20 @@ class Lab(root: Path, hz: Int = 20) extends AutoCloseable:
         sim = archive.read("latest").get
         throw e
     ms = (System.nanoTime()-start)/1e6
-    if !sim.state.body.alive then stop()
+    val r = sim.state
+    if r.consumed != previousIntake then
+      log.info(s"event=intake $identityFields consumed=${r.consumed}")
+    if log.isDebugEnabled then
+      log.debug(s"event=tick $identityFields motor=${r.memory.held} contact=${event.after.touch.contact} stepMs=$ms")
+    if r.tick % (10L*r.hz) == 0 && log.isInfoEnabled then
+      val v = r.body.vitals
+      val c = r.memory.cortex
+      log.info(s"event=summary $identityFields mode=${view.mode} motor=${r.memory.held} " +
+        f"energy=${v.energy}%.2f health=${v.health}%.2f distance=${r.distance}%.2f stepMs=$ms%.2f " +
+        s"consumed=${r.consumed} synapses=${c.synapseCount} transitions=${r.memory.model.edges.size}")
+    if !r.body.alive then
+      stop()
+      log.info(s"event=death $identityFields seconds=${r.seconds}")
 
   private def play(): Unit =
     if !sim.state.body.alive then throw new ConflictResponse("Organism has died")
@@ -102,7 +125,7 @@ class Lab(root: Path, hz: Int = 20) extends AutoCloseable:
         catch
           case NonFatal(e) =>
             stop()
-            e.printStackTrace()
+            log.error(s"event=clock_failed $identityFields paused=true",e)
     }
     task = Some(clock.scheduleAtFixedRate(job,0,1000000000L/(sim.state.hz*speed),TimeUnit.NANOSECONDS))
 
@@ -158,11 +181,15 @@ class Lab(root: Path, hz: Int = 20) extends AutoCloseable:
         input = None
         ms = 0
       case _ => throw new BadRequestResponse("Unknown operation")
-    view
+    val result = view
+    if op != "step" then
+      log.info(s"event=command op=$op $identityFields mode=${result.mode} running=$playing speed=$speed manual=${manual.fold("none")(_.toString)}")
+    result
   }
   def close(): Unit = synchronized {
     stop()
     clock.shutdownNow()
     try archive.close()
     finally owner.close()
+    log.info(s"event=closed $identityFields")
   }
